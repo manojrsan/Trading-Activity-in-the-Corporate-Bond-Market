@@ -89,7 +89,7 @@ def build_ledger_rows(
     for order in orders:
         rows.append(
             {
-                "recorded_at": pd.Timestamp.utcnow().isoformat(),
+                "recorded_at": pd.Timestamp.now("UTC").isoformat(),
                 "event": event,
                 "dry_run": dry_run,
                 "signal_date": signal.as_of_date.date().isoformat(),
@@ -272,7 +272,7 @@ def execute_rebalance(ctx: Dict[str, object], args: argparse.Namespace) -> Dict[
         execution_tag = f"{'initial' if initial_entry else 'rebalance'}-{signal.next_trade_date.strftime('%Y%m%d')}"
         submitted = broker.rebalance_to_target_shares(target_shares=target_shares, execution_tag=execution_tag)
         orders = [format_order(order) for order in submitted]
-        state["pending_orders"] = [{"ticker": order["symbol"], "order_id": order["id"]} for order in orders]
+        state["pending_orders"] = [{"ticker": order["symbol"], "order_id": str(order["id"])} for order in orders]
         state["pending_meta"] = {
             "pending_type": "INITIAL_ENTRY" if initial_entry else "MONTHLY_REBALANCE",
             "signal_date": signal.as_of_date.date().isoformat(),
@@ -345,7 +345,7 @@ def execute_stop_check(ctx: Dict[str, object], args: argparse.Namespace) -> Dict
         execution_tag = f"stop-{signal.next_trade_date.strftime('%Y%m%d')}"
         submitted = broker.rebalance_to_target_shares(target_shares=target_shares, execution_tag=execution_tag)
         orders = [format_order(order) for order in submitted]
-        state["pending_orders"] = [{"ticker": order["symbol"], "order_id": order["id"]} for order in orders]
+        state["pending_orders"] = [{"ticker": order["symbol"], "order_id": str(order["id"])} for order in orders]
         state["pending_meta"] = {
             "pending_type": "STOP_LOSS",
             "signal_date": signal.as_of_date.date().isoformat(),
