@@ -1,0 +1,7 @@
+pandas
+numpy
+yfinance
+fredapi
+pandas_datareader
+alpaca-py
+python-dotenv
