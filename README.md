@@ -3,7 +3,7 @@
 This repository contains two related components:
 
 - a historical backtest for the ETF regime strategy
-- an Alpaca paper-trading package that uses the same strategy logic for next-open execution
+- an Alpaca paper-trading package that uses the same signal logic for practical order execution
 
 The strategy allocates across:
 
@@ -117,8 +117,8 @@ python3 -m alpaca_paper_trading.run_paper_trading --mode stop-check
 
 ## Operational Notes
 
-- signals are based on the latest completed trading session
-- orders are intended for the next market open
+- signals are still based on the latest completed trading session
+- the backtest assumes next-open execution, but the live paper-trading package currently uses `DAY` market orders for higher fill reliability
 - an all-cash account can enter immediately through the initial-entry path
 - the SPY stop-loss is a one-time reduction per cycle until the next rebalance reset
 - if Alpaca already shows open orders, do not blindly resubmit
