@@ -133,10 +133,11 @@ def reconcile_pending_orders(
     statuses = []
     for item in pending_orders:
         order = broker.get_order_by_id(item["order_id"])
+        normalized_status = broker._normalize_status(order.status)
         statuses.append(
             {
                 "ticker": item["ticker"],
-                "status": str(order.status).lower(),
+                "status": normalized_status,
                 "filled_avg_price": float(order.filled_avg_price) if order.filled_avg_price else None,
             }
         )
@@ -259,7 +260,7 @@ def execute_rebalance(ctx: Dict[str, object], args: argparse.Namespace) -> Dict[
         orders = [
             {
                 "symbol": ticker,
-                "side": "target",
+                "side": "buy" if qty > int(round(getattr(positions.get(ticker), "qty", 0.0))) else "sell_or_hold",
                 "qty": qty,
                 "filled_qty": None,
                 "filled_avg_price": None,
@@ -270,7 +271,11 @@ def execute_rebalance(ctx: Dict[str, object], args: argparse.Namespace) -> Dict[
         ]
     else:
         execution_tag = f"{'initial' if initial_entry else 'rebalance'}-{signal.next_trade_date.strftime('%Y%m%d')}"
-        submitted = broker.rebalance_to_target_shares(target_shares=target_shares, execution_tag=execution_tag)
+        submitted = broker.rebalance_to_target_shares(
+            target_shares=target_shares,
+            reference_prices=reference_prices,
+            execution_tag=execution_tag,
+        )
         orders = [format_order(order) for order in submitted]
         state["pending_orders"] = [{"ticker": order["symbol"], "order_id": str(order["id"])} for order in orders]
         state["pending_meta"] = {
@@ -332,7 +337,7 @@ def execute_stop_check(ctx: Dict[str, object], args: argparse.Namespace) -> Dict
         orders = [
             {
                 "symbol": ticker,
-                "side": "target",
+                "side": "buy" if qty > int(round(getattr(positions.get(ticker), "qty", 0.0))) else "sell_or_hold",
                 "qty": qty,
                 "filled_qty": None,
                 "filled_avg_price": None,
@@ -343,7 +348,11 @@ def execute_stop_check(ctx: Dict[str, object], args: argparse.Namespace) -> Dict
         ]
     else:
         execution_tag = f"stop-{signal.next_trade_date.strftime('%Y%m%d')}"
-        submitted = broker.rebalance_to_target_shares(target_shares=target_shares, execution_tag=execution_tag)
+        submitted = broker.rebalance_to_target_shares(
+            target_shares=target_shares,
+            reference_prices=reference_prices,
+            execution_tag=execution_tag,
+        )
         orders = [format_order(order) for order in submitted]
         state["pending_orders"] = [{"ticker": order["symbol"], "order_id": str(order["id"])} for order in orders]
         state["pending_meta"] = {
