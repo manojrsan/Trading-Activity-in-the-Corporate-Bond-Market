@@ -8,13 +8,25 @@ Use it as an operations checklist, not as a design document.
 
 On each trading day, you want to answer two questions:
 
-1. What does the strategy want to do next?
-2. Has anything already been submitted or filled in Alpaca that changes what I should do now?
+1. What does the strategy want to do now?
+2. Has Alpaca already accepted, filled, expired, canceled, or rejected anything that changes my next action?
 
 The process is therefore split into:
 
 - after-market-close review
-- next-morning verification
+- next-session execution and verification
+
+## Important Execution Model
+
+The current paper-trading package uses `DAY` market orders.
+
+That means:
+
+- it no longer depends on the opening auction
+- it no longer relies on `OPG` order timing windows
+- it is designed for higher fill probability in paper trading
+
+This is intentionally more practical than the backtest’s next-open assumption.
 
 ## Standard After-Close Workflow
 
@@ -35,7 +47,7 @@ python3 -m alpaca_paper_trading.run_paper_trading --mode latest-signal
 Read the summary carefully:
 
 - `as_of_date` is the latest completed session used by the strategy
-- `next_trade_date` is the next session open that orders would target
+- `next_trade_date` is the next session the strategy associates with the signal
 - `signal_score` is the composite regime score
 - `extreme_risk_flag` overrides normal score-based allocation when true
 - target weights tell you the intended allocation
@@ -52,7 +64,7 @@ Check:
 - current `SPY`, `IEF`, and `BIL` positions
 - local `strategy_state`
 - whether the script believes there are pending orders
-- whether `spy_entry_reference_price` is set
+- whether `spy_entry_reference_price` is set in `strategy_state`
 - whether `spy_stop_triggered` is already true
 
 ### Step 3: Preview A Rebalance Or Initial Entry
@@ -64,7 +76,7 @@ python3 -m alpaca_paper_trading.run_paper_trading --mode rebalance --dry-run
 Interpretation:
 
 - if the account is all cash, this should usually show an initial entry
-- if it is month-end, this shows the next-open rebalance
+- if it is month-end, this shows the planned rebalance
 - if it is not month-end and the account already has positions, the command may refuse unless you use `--force`
 
 What to verify:
@@ -84,10 +96,18 @@ python3 -m alpaca_paper_trading.run_paper_trading --mode stop-check --dry-run
 This matters only if:
 
 - you currently hold `SPY`
-- the local state has a `spy_entry_reference_price`
+- the stored `strategy_state.spy_entry_reference_price` exists
 - the stop-loss has not already been used in the current cycle
 
-### Step 5: Submit Orders Only If Needed
+## Execution During The Next Session
+
+Because the package now uses `DAY` market orders, you do not need to worry about the old opening-auction submission window.
+
+Typical flow:
+
+1. do your analysis after the close
+2. review `latest-signal`, `status`, and the appropriate dry-run
+3. during the next session, submit the order when you are ready
 
 Submit a rebalance or initial entry:
 
@@ -104,13 +124,12 @@ python3 -m alpaca_paper_trading.run_paper_trading --mode stop-check
 After submission:
 
 - check Alpaca immediately and confirm the orders exist
-- do not rerun the same submission command unless you are certain the orders were not accepted
+- because they are `DAY` market orders, they should usually fill quickly during market hours
+- after fills, run `status`
 
-## Next-Morning Workflow
+## Same-Day Verification Workflow
 
-The next trading morning, the goal is verification, not resubmission.
-
-Run:
+After submission and after expected fills:
 
 ```bash
 python3 -m alpaca_paper_trading.run_paper_trading --mode status
@@ -118,11 +137,11 @@ python3 -m alpaca_paper_trading.run_paper_trading --mode status
 
 Check:
 
-- whether open orders are still pending before the opening auction
-- whether positions and cash changed after the open
-- whether the strategy state still makes sense after fills
-
-Normally, you should not run `rebalance` again in the morning if you already submitted the orders the prior evening.
+- whether positions now reflect the expected allocation
+- whether cash changed appropriately
+- whether `strategy_state.current_target_weights` matches the intended allocation
+- whether `strategy_state.spy_entry_reference_price` updated correctly after a new SPY entry
+- whether `strategy_state.pending_orders` is empty after reconciliation
 
 ## Initial Entry Workflow
 
@@ -132,22 +151,29 @@ If the account starts all cash:
 2. run `status`
 3. run `rebalance --dry-run`
 4. if the dry run looks correct, run `rebalance`
-5. check Alpaca for open orders
-6. the next morning, run `status`
+5. confirm the orders in Alpaca
+6. run `status` after fills
 
 The current system allows an initial entry even when the latest signal date is not month-end.
+
+If a prior initial-entry attempt expired or failed and you are still all cash, you may need:
+
+```bash
+python3 -m alpaca_paper_trading.run_paper_trading --mode rebalance --dry-run --force
+python3 -m alpaca_paper_trading.run_paper_trading --mode rebalance --force
+```
 
 ## Month-End Rebalance Workflow
 
 At month-end after the close:
 
 1. run `latest-signal`
-2. confirm the `next_trade_date`
+2. confirm the intended target weights
 3. run `status`
 4. run `rebalance --dry-run`
 5. if correct, run `rebalance`
 6. verify the orders in Alpaca
-7. the next morning, run `status`
+7. run `status` after fills
 
 ## Intra-Month Stop-Loss Workflow
 
@@ -166,7 +192,7 @@ Practical steps:
 2. run `stop-check --dry-run`
 3. if the stop is triggered and the output looks right, run `stop-check`
 4. verify the orders in Alpaca
-5. next morning, run `status`
+5. run `status` after fills
 
 ## What To Do If Orders Already Exist In Alpaca
 
@@ -185,11 +211,11 @@ Only resubmit if:
 
 ## What To Do If The Local State Looks Empty
 
-If `strategy_state` is empty but Alpaca already shows open orders:
+If `strategy_state` is empty but Alpaca already shows open orders or fresh fills:
 
 - that means the local process likely lost state after submission
 - do not submit new orders immediately
-- wait until the current open orders resolve
+- inspect Alpaca first
 - then use `status` and inspect actual positions
 
 This can happen if Alpaca accepted the orders but the local process crashed before state persistence completed.
@@ -205,7 +231,13 @@ python3 -m alpaca_paper_trading.run_paper_trading --mode rebalance --dry-run
 python3 -m alpaca_paper_trading.run_paper_trading --mode stop-check --dry-run
 ```
 
-Most mornings:
+When you actually want to trade during the next session:
+
+```bash
+python3 -m alpaca_paper_trading.run_paper_trading --mode rebalance
+```
+
+After fills:
 
 ```bash
 python3 -m alpaca_paper_trading.run_paper_trading --mode status
@@ -222,7 +254,7 @@ Do not submit orders if:
 
 ## Recommended Habit
 
-Before any live paper submission:
+Before any paper submission:
 
 - read the dry-run output
 - read the Alpaca website
