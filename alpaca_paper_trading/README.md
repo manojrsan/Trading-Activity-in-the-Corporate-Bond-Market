@@ -1,13 +1,15 @@
 # Alpaca Paper Trading
 
-This package runs the ETF regime strategy in Alpaca paper trading mode. It is designed to sit next to the backtest code in the same repository and use the same signal logic.
+This package runs the ETF regime strategy in Alpaca paper trading mode. It sits next to the backtest code and uses the same signal logic, but its execution model is intentionally more practical than the backtest.
 
-The live workflow is intentionally split into small commands:
+The backtest assumes next-open execution. The current live paper-trading package instead uses `DAY` market orders so fills are much more reliable than strict opening-auction orders.
+
+## Main Modes
 
 - `latest-signal`: compute the most recent completed-session signal and print a concise terminal summary
 - `status`: inspect Alpaca account state, current positions, local strategy state, and the latest signal snapshot
-- `rebalance`: submit the next-open rebalance or initial entry
-- `stop-check`: check whether the SPY sleeve stop-loss should trigger and, if needed, submit the stop-loss rebalance for the next open
+- `rebalance`: submit the current rebalance or initial entry
+- `stop-check`: check whether the SPY sleeve stop-loss should trigger and, if needed, submit the stop-loss rebalance
 
 ## What The Package Does
 
@@ -17,7 +19,7 @@ The live paper-trading package:
 - computes the latest completed-session signal
 - determines whether the portfolio should be risk-on, defensive, or extreme-defensive
 - supports an initial entry from an all-cash account
-- supports next-open rebalance submissions through Alpaca paper trading
+- submits practical `DAY` market orders through Alpaca paper trading
 - supports the one-time intra-cycle SPY stop-loss reduction
 - writes local output artifacts for traceability
 
@@ -48,6 +50,7 @@ Typical output files:
 - `latest_signal.json`
 - `status_snapshot.json`
 - `last_rebalance.json`
+- `last_stop_check.json`
 - `execution_history.jsonl`
 - `execution_ledger.csv`
 - `execution_state.json`
@@ -87,13 +90,13 @@ Check account, positions, local state, and the latest signal:
 python3 -m alpaca_paper_trading.run_paper_trading --mode status
 ```
 
-Preview the next rebalance or initial entry:
+Preview the current rebalance or initial entry:
 
 ```bash
 python3 -m alpaca_paper_trading.run_paper_trading --mode rebalance --dry-run
 ```
 
-Submit the next rebalance or initial entry:
+Submit the current rebalance or initial entry:
 
 ```bash
 python3 -m alpaca_paper_trading.run_paper_trading --mode rebalance
@@ -117,18 +120,43 @@ Signals are based on the latest completed trading session, not on intraday price
 
 The normal workflow is:
 
-- after market close: review the signal, preview action, and submit next-open orders if needed
-- next morning: verify that open orders are present before the session opens, then verify positions after fills
+- after market close: review the signal and decide whether a rebalance or stop-loss action is needed
+- during the next trading session: submit the practical `DAY` market order when you are ready to trade
+- after fills: verify status and positions
+
+This package no longer depends on opening-auction `OPG` behavior. That change was made because strict opening orders were expiring too often in paper trading.
+
+## Rebalance Behavior
 
 The `rebalance` command is intended for:
 
 - the first initial entry from all cash
-- a month-end rebalance for the next trading session open
+- month-end rebalances
+- forced retries after expired or stale earlier attempts when appropriate
+
+The runner blocks non-month-end rebalances by default unless:
+
+- the account is still all cash and it qualifies as an initial entry
+- or you pass `--force`
+
+Use `--force` carefully. It is appropriate when:
+
+- prior initial-entry orders expired
+- you still have no positions
+- you intentionally want to retry the entry
+
+## Stop-Loss Behavior
 
 The `stop-check` command is intended for:
 
-- non-month-end trading days after the market close
+- non-month-end trading days after the latest completed session
 - cases where an existing SPY sleeve may have fallen 7% or more from the stored entry reference
+
+The stop-loss:
+
+- reduces SPY by 50% of the existing sleeve
+- moves the freed weight to `IEF`
+- does not reset until the next monthly rebalance or new initial-entry cycle
 
 ## Important State Behavior
 
@@ -143,13 +171,13 @@ That state tracks things like:
 
 Important limitation:
 
-- if orders are submitted successfully to Alpaca but the local process crashes before the state file is written, Alpaca may have open orders that the local state file does not know about
+- if orders are submitted successfully to Alpaca but the local process crashes before the state file is written, Alpaca may have trades or open orders that the local state file does not know about
 
 That means operationally:
 
 - do not blindly rerun `rebalance` if you already saw orders appear in Alpaca
 - first run `status`
-- if Alpaca already has open orders, treat those as the source of truth until they fill, cancel, or expire
+- if Alpaca already has open orders or newly filled positions, treat Alpaca as the source of truth
 
 ## Recommended Operating Pattern
 
@@ -175,10 +203,10 @@ If `rebalance` says open Alpaca orders already exist:
 
 If `execution_state.json` becomes malformed:
 
-- the loader now renames the broken file aside and starts with an empty local state
+- the loader renames the broken file aside and starts with an empty local state
 - the file can still be inspected later if needed
 
 If the account is all cash and you want to start immediately:
 
 - `rebalance --dry-run` should show an initial entry
-- `rebalance` will submit the initial next-open orders even when the latest signal date is not month-end
+- `rebalance` can submit that initial entry without waiting for month-end
